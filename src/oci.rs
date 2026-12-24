@@ -104,10 +104,26 @@ pub fn unb64(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// `user:password` for a registry from Docker's config and helpers.
+/// Where `docker login` and, with the Podman driver, `podman login` keep them.
+fn auth_files() -> Vec<PathBuf> {
+    let mut v = vec![];
+    if crate::setup::is_podman() {
+        v.extend(std::env::var_os("REGISTRY_AUTH_FILE").map(PathBuf::from));
+        v.extend(std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("containers/auth.json")));
+        v.push(crate::state::config_home().join("containers/auth.json"));
+    }
+    let docker = std::env::var_os("DOCKER_CONFIG").map(PathBuf::from).unwrap_or_else(|| crate::state::home().join(".docker"));
+    v.push(docker.join("config.json"));
+    v
+}
+
+/// `user:password` for a registry from the engine's logins and helpers.
 fn credentials(registry: &str) -> Option<String> {
-    let cfg_dir = std::env::var_os("DOCKER_CONFIG").map(PathBuf::from).unwrap_or_else(|| crate::state::home().join(".docker"));
-    let cfg: Value = serde_json::from_str(&std::fs::read_to_string(cfg_dir.join("config.json")).ok()?).ok()?;
+    auth_files().iter().find_map(|f| credentials_in(f, registry))
+}
+
+fn credentials_in(file: &std::path::Path, registry: &str) -> Option<String> {
+    let cfg: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
     let keys: Vec<String> = if registry == "docker.io" {
         vec!["https://index.docker.io/v1/".into(), "index.docker.io".into(), "docker.io".into(), "registry-1.docker.io".into()]
     } else {

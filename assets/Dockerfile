@@ -7,7 +7,7 @@
 # driver libraries and device nodes through CDI when a sandbox requests a GPU,
 # and drops the workload to the non-root USER declared below.
 
-ARG CUDA_IMAGE=nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
+ARG CUDA_IMAGE=docker.io/nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
 FROM ${CUDA_IMAGE}
 
 ARG UID=1000
@@ -51,16 +51,18 @@ RUN set -eu; \
     curl -fsSL "$base/SHASUMS256.txt" | grep -E "  (\./)?$f\$" | sha256sum -c -; \
     install -m 0755 "$f" /usr/local/bin/mise; rm -f "$f"; mise --version
 
-# The image's system config. Build args are substituted (`\$` is a literal
-# `$`). Every directory inside the sandbox is trusted: the sandbox is the
-# isolation boundary, and the workspace is the user's own project.
-COPY <<EOF /etc/mise/config.toml
+# The image's system config. It is copied as it is, because Podman cannot
+# substitute variables in a heredoc with quotes in it; the @...@ are filled in
+# before the bootstrap below. Every directory inside the sandbox is trusted:
+# the sandbox is the isolation boundary, and the workspace is the user's own
+# project.
+COPY <<'EOF' /etc/mise/config.toml
 [settings]
 trusted_config_paths = ["/"]
 
 [tools]
 uv = "0.13.10"
-"github:docker/docker-agent" = "${DOCKER_AGENT_VERSION}"
+"github:docker/docker-agent" = "@DOCKER_AGENT_VERSION@"
 
 # ---- image provisioning (mise bootstrap) ----------------------------------
 
@@ -74,7 +76,7 @@ APT::Install-Suggests "0";
 # Node.js from NodeSource so npm root -g is /usr/lib/node_modules, the path
 # the upstream OpenShell codex provider profile allows.
 [bootstrap.apt.sources.nodesource]
-uris = "https://deb.nodesource.com/node_${NODE_MAJOR}.x"
+uris = "https://deb.nodesource.com/node_@NODE_MAJOR@.x"
 suites = "nodistro"
 components = "main"
 key = "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key"
@@ -100,12 +102,12 @@ fingerprint = "6F71 F525 2828 41EE DAF8 51B4 2F59 B5F9 9B1B E0B4"
 
 [bootstrap.files."/etc/profile.d/osbx.sh"]
 content = '''
-export PATH="\$HOME/.local/bin:\$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 '''
 
 [bootstrap.files."/etc/profile.d/mise.sh"]
 content = '''
-case ":\$PATH:" in *":\$HOME/.local/share/mise/shims:"*) ;; *) export PATH="\$HOME/.local/share/mise/shims:/usr/local/share/mise/shims:\$PATH";; esac
+case ":$PATH:" in *":$HOME/.local/share/mise/shims:"*) ;; *) export PATH="$HOME/.local/share/mise/shims:/usr/local/share/mise/shims:$PATH";; esac
 '''
 
 # Shell environment. Every bash gets the project's mise tools and [env] for
@@ -120,27 +122,28 @@ mode = "0755"
 
 [bootstrap.files."/etc/osbx/bash-env.sh"]
 content = '''
-if command -v mise >/dev/null 2>&1; then eval "\$(mise hook-env -s bash 2>/dev/null)"; fi
+if command -v mise >/dev/null 2>&1; then eval "$(mise hook-env -s bash 2>/dev/null)"; fi
 [ -r /sandbox/.sandbox-persistent.sh ] && . /sandbox/.sandbox-persistent.sh
 '''
 
 [bootstrap.files."/etc/profile.d/zz-sandbox-persistent.sh"]
 content = '''
-if [ -n "\${BASH_VERSION-}" ]; then . /etc/osbx/bash-env.sh
+if [ -n "${BASH_VERSION-}" ]; then . /etc/osbx/bash-env.sh
 elif [ -r /sandbox/.sandbox-persistent.sh ]; then . /sandbox/.sandbox-persistent.sh; fi
 '''
 
 [bootstrap.files."/etc/bash.bashrc"]
 id = "osbx-persistent-env"
 block = '''
-if command -v mise >/dev/null 2>&1; then eval "\$(mise activate bash)"; fi
+if command -v mise >/dev/null 2>&1; then eval "$(mise activate bash)"; fi
 [ -r /sandbox/.sandbox-persistent.sh ] && . /sandbox/.sandbox-persistent.sh
 '''
 EOF
 
 # osbx:mise-conf.d
 
-RUN cd / && mise bootstrap --yes --skip tools \
+RUN sed -i "s/@DOCKER_AGENT_VERSION@/${DOCKER_AGENT_VERSION}/; s/@NODE_MAJOR@/${NODE_MAJOR}/" /etc/mise/config.toml \
+ && cd / && mise bootstrap --yes --skip tools \
  && mise install --system && mise reshim --system \
  && ln -sf "$(mise which docker-agent)" /usr/local/bin/docker-agent \
  && rm -rf /var/lib/apt/lists/* /root/.cache/mise /root/.local/share/mise /root/.local/state/mise \

@@ -16,6 +16,61 @@ pub fn engine_for(driver: &str) -> &'static str {
     if driver == "podman" { "podman" } else { "docker" }
 }
 
+/// The container engine behind the gateway: where osbx builds, inspects and
+/// pulls images.
+pub fn engine() -> &'static str {
+    engine_for(&crate::settings::get_str("sandbox.driver"))
+}
+
+pub fn is_podman() -> bool {
+    engine() == "podman"
+}
+
+/// `sandbox.driver` when it is not set: Podman if it is the only engine here.
+pub fn default_driver() -> &'static str {
+    static DRIVER: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    DRIVER.get_or_init(|| {
+        let version = |bin: &str| {
+            let o = Command::new(bin).arg("--version").output().ok()?;
+            o.status.success().then(|| String::from_utf8_lossy(&o.stdout).to_lowercase())
+        };
+        match version("docker") {
+            // podman-docker installs a `docker` command that is Podman.
+            Some(v) if v.contains("podman") => "podman",
+            Some(_) => "docker",
+            None if version("podman").is_some() => "podman",
+            None => "docker",
+        }
+    })
+}
+
+/// The reference to pull `image` by. Podman resolves short names through its
+/// own alias list (`hello-world` is quay.io/podman/hello), so spell them out.
+pub fn pull_ref(image: &str) -> String {
+    if is_podman() { crate::kits::normalize_oci(image) } else { image.to_string() }
+}
+
+/// The reference to hand to the gateway: Podman finds local images by their
+/// short name, but does not pull by one.
+pub fn sandbox_image_ref(image: &str) -> String {
+    if !is_podman() || image_exists("podman", image) {
+        return image.to_string();
+    }
+    if image == "osbx/gpu-agent:latest" {
+        eprintln!("osbx: the agent image is not built yet: osbx image build");
+        return image.to_string();
+    }
+    pull_ref(image)
+}
+
+/// For features only BuildKit has.
+pub fn require_buildx(what: &str) -> Result<()> {
+    if is_podman() {
+        bail!("{what} needs Docker Buildx, which Podman does not have");
+    }
+    Ok(())
+}
+
 pub struct ImageBuild<'a> {
     pub tag: &'a str,
     pub engine: &'a str,
@@ -89,6 +144,7 @@ pub fn image_build_args(b: &ImageBuild) -> Vec<String> {
     a.extend(["--build-arg".into(), format!("UID={uid}")]);
     a.extend(["--build-arg".into(), format!("GID={gid}")]);
     if let Some(c) = b.cuda_image {
+        let c = if b.engine == "podman" { crate::kits::normalize_oci(c) } else { c.to_string() };
         a.extend(["--build-arg".into(), format!("CUDA_IMAGE={c}")]);
     }
     if b.no_cache {
@@ -142,7 +198,7 @@ pub fn image_exists(engine: &str, image: &str) -> bool {
 
 pub fn write_gateway_dropin(dir: &Path, bind_mounts: bool, dry_run: bool) -> Result<PathBuf> {
     let path = dir.join(state::DROPIN_NAME);
-    let body = assets::gateway_dropin(bind_mounts);
+    let body = assets::gateway_dropin(engine(), bind_mounts);
     if dry_run {
         eprintln!("would write {}:\n{body}", path.display());
         return Ok(path);
@@ -150,6 +206,42 @@ pub fn write_gateway_dropin(dir: &Path, bind_mounts: bool, dry_run: bool) -> Res
     assets::materialize(dir, state::DROPIN_NAME, &body)?;
     eprintln!("osbx: wrote {}", path.display());
     Ok(path)
+}
+
+/// The first OpenShell release whose gateway reads `gateway.d`.
+const DROPIN_OPENSHELL: (u32, u32, u32) = (0, 1, 12);
+
+/// `openshell 0.1.12` -> (0, 1, 12)
+fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let v = text.split_whitespace().find(|w| w.starts_with(|c: char| c.is_ascii_digit()))?;
+    let mut n = v.split(['.', '-', '+']).map(|p| p.parse::<u32>().ok());
+    Some((n.next()??, n.next()??, n.next()??))
+}
+
+/// Older gateways ignore the drop-in without a word.
+pub fn check_dropin_support(os: &Openshell) -> Result<()> {
+    let Ok(text) = os.stdout(&s(&["--version"])) else { return Ok(()) };
+    match parse_version(&text) {
+        Some(v) if v < DROPIN_OPENSHELL => bail!(
+            "{} does not read the gateway settings osbx writes; update OpenShell to 0.1.12 or newer",
+            text.trim()
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// Wait until the restarted gateway answers.
+pub fn wait_for_gateway(os: &Openshell) -> Result<()> {
+    if os.dry_run {
+        return Ok(());
+    }
+    for _ in 0..60 {
+        if os.probe_ok(&s(&["status"])) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    bail!("the gateway does not answer; see: journalctl --user -u openshell-gateway")
 }
 
 pub fn restart_gateway(dry_run: bool) -> Result<()> {
@@ -198,7 +290,8 @@ pub fn doctor_checks(os: &Openshell, image: &str, driver: &str) -> Vec<Check> {
     if reachable {
         add("OpenShell", "ok", "gateway (daemon) reachable".into(), "");
     } else {
-        add("OpenShell", "fail", "no reachable gateway".into(), "osbx daemon start");
+        let fix = if engine == "podman" { "systemctl --user restart openshell-gateway" } else { "osbx daemon start" };
+        add("OpenShell", "fail", "no reachable gateway".into(), fix);
     }
     if let Some((message, fix)) = socket.failure() {
         add("OpenShell", "fail", message.into(), fix);
@@ -219,15 +312,17 @@ pub fn doctor_checks(os: &Openshell, image: &str, driver: &str) -> Vec<Check> {
             "OpenShell",
             "warn",
             "no osbx gateway configuration: pinned GPUs, live mounts and workspace persistence are unavailable".into(),
-            "osbx daemon start   (package installs: osbx setup --package-gateway)",
+            if engine == "podman" { "osbx setup" } else { "osbx daemon start   (package installs: osbx setup --package-gateway)" },
         );
     }
 
-    let info = Command::new(engine).args(["info", "--format", "{{json .CDISpecDirs}}"]).output();
+    // Podman always has CDI, and no such field.
+    let format = if engine == "docker" { "{{json .CDISpecDirs}}" } else { "{{.Host.Arch}}" };
+    let info = Command::new(engine).args(["info", "--format", format]).output();
     match info {
         Ok(o) if o.status.success() => {
             let dirs = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            add("Container engine", "ok", format!("{engine} daemon reachable"), "");
+            add("Container engine", "ok", if engine == "docker" { "docker daemon reachable" } else { "podman works" }.into(), "");
             if engine == "docker" {
                 if dirs.is_empty() || dirs == "null" || dirs == "[]" {
                     add(
@@ -241,7 +336,7 @@ pub fn doctor_checks(os: &Openshell, image: &str, driver: &str) -> Vec<Check> {
                 }
             }
         }
-        _ => add("Container engine", "fail", format!("{engine} daemon not reachable"), &format!("check `{engine} info`")),
+        _ => add("Container engine", "fail", if engine == "docker" { "docker daemon not reachable" } else { "podman does not work" }.into(), &format!("check `{engine} info`")),
     }
     if image_exists(engine, image) {
         add("Container engine", "ok", format!("image {image} present"), "");
@@ -249,7 +344,10 @@ pub fn doctor_checks(os: &Openshell, image: &str, driver: &str) -> Vec<Check> {
         add("Container engine", "warn", format!("image {image} not built"), "osbx image build");
     }
 
+    // Nothing to complain about when sandboxes do not ask for a GPU.
+    let wanted = crate::settings::get_str("sandbox.gpus") != "none";
     match gpu::host_gpus() {
+        _ if !wanted => add("GPU", "ok", "off (sandbox.gpus is none)".into(), ""),
         Some(g) if !g.is_empty() => {
             for x in &g {
                 add("GPU", "ok", format!("GPU {}: {} {}", x.index, x.name, x.uuid), "");
@@ -265,8 +363,8 @@ pub fn doctor_checks(os: &Openshell, image: &str, driver: &str) -> Vec<Check> {
             n => add("GPU", "warn", format!("{n} /dev/nvidia* device(s), nvidia-smi not on PATH"), "add nvidia-smi to PATH"),
         },
     }
-    let specs = gpu::cdi_specs();
-    if specs.is_empty() {
+    let specs = if wanted { gpu::cdi_specs() } else { vec![] };
+    if wanted && specs.is_empty() {
         add(
             "GPU",
             "fail",
@@ -295,6 +393,14 @@ pub fn doctor_checks(os: &Openshell, image: &str, driver: &str) -> Vec<Check> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions() {
+        assert_eq!(parse_version("openshell 0.1.12\n"), Some((0, 1, 12)));
+        assert_eq!(parse_version("openshell 0.1.15-pre.2"), Some((0, 1, 15)));
+        assert_eq!(parse_version("openshell"), None);
+        assert!(parse_version("openshell 0.1.6").unwrap() < DROPIN_OPENSHELL);
+    }
 
     #[test]
     fn build_args() {
@@ -331,7 +437,7 @@ mod tests {
             .find("/etc/mise/conf.d/51-my-pkgs.toml\n[bootstrap.packages]\n\"apt:tree\" = \"latest\"\nOSBX_MISE_CONFIG_EOF\n")
             .unwrap();
         let provision = df.find("mise bootstrap --yes --skip tools").unwrap();
-        assert!(df.find("COPY <<EOF /etc/mise/config.toml").unwrap() < a && a < b && b < provision);
+        assert!(df.find("COPY <<'EOF' /etc/mise/config.toml").unwrap() < a && a < b && b < provision);
         let bad = render_dockerfile(&[("bad.toml".into(), "[tools\n".into())]).unwrap_err();
         assert!(bad.to_string().contains("bad.toml is not valid TOML"));
         let clash = "a = '''\nOSBX_MISE_CONFIG_EOF\n'''\n";

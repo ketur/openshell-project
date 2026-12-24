@@ -76,7 +76,7 @@ policy and the gateway configuration are compiled in.
 ## How it works
 
 ```text
-host ── osbx ── openshell CLI ── OpenShell gateway ── Docker (+CDI) ── sandbox
+host ── osbx ── openshell CLI ── OpenShell gateway ── Docker/Podman (+CDI) ── sandbox
                                                                          ├─ /dev/nvidia*  (CDI)
                                                                          ├─ workspace at its host path (live bind mount)
                                                                          ├─ Landlock + seccomp, non-root
@@ -93,8 +93,8 @@ and applied live.
 | Component | Notes |
 |---|---|
 | Linux, x86_64 or aarch64 | |
-| Docker | runs the OpenShell gateway and the sandboxes |
-| [OpenShell CLI](https://github.com/NVIDIA/OpenShell) ≥ 0.1.11 | `openshell` on `PATH`, or set `OSBX_OPENSHELL` |
+| Docker or Podman | runs the sandboxes, and on Docker also the OpenShell gateway; see [Podman](#podman) |
+| [OpenShell CLI](https://github.com/NVIDIA/OpenShell) ≥ 0.1.11, or ≥ 0.1.12 with Podman | `openshell` on `PATH`, or set `OSBX_OPENSHELL` |
 | NVIDIA driver + CDI spec | only for GPUs; see [GPUs](#gpus) |
 | `cosign` | only for kit signing and `kit.requireSignature` |
 | Rust ≥ 1.85 | only to build from source |
@@ -137,7 +137,7 @@ curl -fsSL https://raw.githubusercontent.com/ketur/openshell-project/dev/scripts
 ```
 
 Then install the runtime dependencies if you don't have them yet,
-[Docker](https://docs.docker.com/engine/install/) and the
+[Docker](https://docs.docker.com/engine/install/) or [Podman](https://podman.io) and the
 [OpenShell CLI](https://github.com/NVIDIA/OpenShell), and run
 `osbx setup` (see [Quick start](#quick-start)).
 
@@ -160,7 +160,7 @@ scripts/build-static.sh          # or a static binary: dist/osbx-<arch>-linux-mu
 
 ```sh
 osbx setup          # start the gateway, build the agent image, set the network policy, import secrets
-osbx diagnose       # check Docker, OpenShell, the gateway, GPUs and the image
+osbx diagnose       # check the container engine, OpenShell, the gateway, GPUs and the image
 osbx run claude     # start Claude Code in a sandbox on the current directory
 ```
 
@@ -174,7 +174,34 @@ osbx run claude     # start Claude Code in a sandbox on the current directory
    similar variables from your environment as secrets.
 
 If OpenShell was installed from its package with a systemd-managed gateway,
-use `osbx setup --package-gateway` instead.
+use `osbx setup --package-gateway` instead (needs OpenShell 0.1.12 or newer).
+
+### Podman
+
+osbx uses Podman when Docker is not installed, or when `docker` is the
+`podman-docker` wrapper. If you have both, choose with
+`osbx settings set sandbox.driver podman`; it must match the gateway's driver.
+
+On Podman there is no gateway container. osbx uses the systemd user gateway
+from OpenShell's package, and `osbx setup` always works as with
+`--package-gateway`:
+
+1. it writes `~/.config/openshell/gateway.d/50-osbx.toml` (print it with
+   `osbx gateway-config --print`) and restarts the gateway;
+2. if there is no NVIDIA GPU, it sets `sandbox.gpus` to `none`;
+3. it builds the image, sets the network policy and imports secrets as above.
+
+The drop-in applies to the whole gateway, not only to osbx's sandboxes:
+
+- Sandboxes run with `userns = "keep-id"`, so files in a mounted workspace
+  belong to you on both sides.
+- Live workspace mounts need `enable_bind_mounts`, and Podman's
+  `resource_admission` check off. Whoever can create sandboxes on the gateway
+  can then mount any directory you can read. To keep the check, use
+  `osbx setup --no-bind-mounts`; workspaces are then copied.
+
+What needs Docker Buildx does not work on Podman: building or pushing v3 kits
+from source, `kit provenance` and `kit builder`.
 
 ## GPUs
 
@@ -523,7 +550,7 @@ osbx kit push ./my-kit ghcr.io/org/kit:1
 ```
 
 osbx builds source kits with the official `docker/sandbox-kit:3` BuildKit
-frontend. It then assembles one image per sandbox (workload, mixin overlays,
+frontend (Docker only). It then assembles one image per sandbox (workload, mixin overlays,
 static files, root install hooks) and applies the kit's capabilities:
 
 - **network policy** (v1 and v2), with install-phase rules that are open only
@@ -573,7 +600,7 @@ flags and output options.
 | `env create\|run\|exec\|rm\|plan` | same | |
 | `kit add\|inspect\|validate\|pack\|pull\|push\|sign\|verify\|provenance\|builder` | same | `kit add` recreates the sandbox and keeps its home directory |
 | `settings get\|ls\|set\|unset` | same | |
-| `daemon start\|stop\|restart\|status\|logs\|log-level` | same | manages the OpenShell gateway container |
+| `daemon start\|stop\|restart\|status\|logs\|log-level` | same | manages the OpenShell gateway container; on [Podman](#podman), `restart`, `status` and `logs` of the packaged gateway |
 | `setup`, `setup ssh`, `diagnose`, `version`, `df`, `tui`, `completion`, `reset`, `logout` | same | `tui` opens `openshell term` |
 | `login` | accepted | no sign-in needed |
 | `--cloud`, `attach`, `move`, `schedule`, `ttl`, `volume` | error | need Docker's hosted Cloud Sandboxes service |
@@ -629,7 +656,7 @@ from. Environment variables take precedence over `osbx settings set`.
 |---|---|---|---|
 | `sandbox.image` | `OSBX_IMAGE` | `osbx/gpu-agent:latest` | image used when `-t` is not given |
 | `sandbox.gpus` | `OSBX_GPUS` | `all` | default `--gpus` |
-| `sandbox.driver` | `OSBX_DRIVER` | `docker` | OpenShell compute driver (`docker` or `podman`) |
+| `sandbox.driver` | `OSBX_DRIVER` | the installed one, `docker` if both | OpenShell compute driver (`docker` or `podman`) |
 | `skills.defaultMode` | `OSBX_SKILLS_DEFAULT_MODE` | `readonly` | default `--skills` mode (`off`, `readonly`, `readwrite`) |
 | `secret.custom.defaultHeaders` | | `Authorization`, `X-Api-Key`, … | headers a custom secret goes into when `--header` is omitted |
 | `daemon.port` | `OSBX_DAEMON_PORT` | `17680` | port of the local gateway |
@@ -812,8 +839,8 @@ installation. Sandbox instructions still load.
 
 ## Troubleshooting
 
-- **Start with `osbx diagnose`.** It checks each link in the chain: Docker,
-  the OpenShell CLI, the gateway, the image and GPUs.
+- **Start with `osbx diagnose`.** It checks each link in the chain: Docker
+  or Podman, the OpenShell CLI, the gateway, the image and GPUs.
 - **See what osbx does:** run any command with `-D`.
 - **`open /dev/ptmx: permission denied` when an agent runs a shell command.**
   Update the osbx CLI and run `osbx policy refresh` while the sandbox is

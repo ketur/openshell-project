@@ -501,16 +501,16 @@ pub fn secret(ctx: &Ctx, cmd: SecretCmd) -> Result<i32> {
                     None if password_stdin || !out::interactive() => out::read_secret("Password", ctx.no_input)?,
                     None => out::read_secret(&format!("Password for {reg}"), ctx.no_input)?,
                 };
-                let mut c = std::process::Command::new("docker");
+                let mut c = std::process::Command::new(crate::setup::engine());
                 c.args(["login", &reg, "--password-stdin"]);
                 if let Some(u) = &username {
                     c.args(["--username", u]);
                 }
                 if ctx.os.dry_run {
-                    eprintln!("+ docker login {reg} --password-stdin");
+                    eprintln!("+ {} login {reg} --password-stdin", crate::setup::engine());
                     return Ok(0);
                 }
-                let mut child = c.stdin(std::process::Stdio::piped()).spawn().context("running docker login")?;
+                let mut child = c.stdin(std::process::Stdio::piped()).spawn().context("running the registry login")?;
                 use std::io::Write;
                 child.stdin.take().unwrap().write_all(pw.as_bytes())?;
                 return Ok(child.wait()?.code().unwrap_or(1));
@@ -612,7 +612,7 @@ pub fn secret(ctx: &Ctx, cmd: SecretCmd) -> Result<i32> {
         }
         SecretCmd::Rm { service, all, all_sandboxes: _, force, placeholder: _, registry, sandbox } => {
             if let Some(reg) = registry {
-                return Ok(std::process::Command::new("docker").args(["logout", &reg]).status()?.code().unwrap_or(1));
+                return Ok(std::process::Command::new(crate::setup::engine()).args(["logout", &reg]).status()?.code().unwrap_or(1));
             }
             let list = secrets::stored(&ctx.os);
             let targets: Vec<secrets::Stored> = if all {
@@ -822,13 +822,22 @@ pub fn template(ctx: &Ctx, cmd: TemplateCmd) -> Result<i32> {
             }
             let rec = sandbox::resolve(ctx, &sandbox)?;
             let cid = templates::container_of(&rec.id)?;
-            let (user, wd) = templates::image_config(&rec.image);
-            let mut changes: Vec<String> = vec![
+            let (mut user, wd) = templates::image_config(&rec.image);
+            if user.is_empty() {
+                // Not the helper's root below: OpenShell refuses such an image.
+                user = templates::docker(&["inspect", "--format", "{{.Config.User}}", &cid])?.trim().to_string();
+            }
+            // A commit keeps the labels of the sandbox's container. With them the
+            // gateway takes the helper below for the sandbox itself, and deletes
+            // the sandbox when the helper is removed.
+            let disown: Vec<String> = templates::OPENSHELL_LABELS.iter().map(|l| format!("LABEL {l}")).collect();
+            let mut changes = disown.clone();
+            changes.extend([
                 format!("LABEL {}=true", templates::LABEL),
                 "ENTRYPOINT []".into(),
                 "CMD [\"/bin/bash\", \"-l\"]".into(),
                 format!("WORKDIR {wd}"),
-            ];
+            ]);
             if !user.is_empty() {
                 changes.push(format!("USER {user}"));
             }
@@ -843,24 +852,32 @@ pub fn template(ctx: &Ctx, cmd: TemplateCmd) -> Result<i32> {
             // `docker commit` skips volumes and the sandbox home (/sandbox)
             // is one. Keep a copy at /opt/osbx/home; `create` restores it
             // into the new sandbox's (empty) home.
-            match templates::mount_source(&cid, plan::SANDBOX_ROOT) {
-                Some((kind, src)) if kind == "volume" && !src.is_empty() => {
-                    let stage = format!("osbx-template-stage:{}", netpolicy::now());
-                    commit(&cid, &stage, &[])?;
-                    let helper = format!("osbx-template-copy-{}", std::process::id());
-                    let r = (|| -> Result<()> {
-                        templates::docker_status(
-                            &["run", "--name", &helper, "--user", "0", "--entrypoint", "/bin/sh", "-v", &format!("{src}:/osbx-src:ro"), &stage, "-c",
-                              "rm -rf /opt/osbx/home && mkdir -p /opt/osbx/home && cp -a /osbx-src/. /opt/osbx/home/"],
-                            ctx.os.dry_run,
-                        )?;
-                        commit(&helper, &tag, &changes)
-                    })();
-                    let _ = templates::docker(&["rm", "-f", &helper]);
-                    let _ = templates::docker(&["rmi", &stage]);
-                    r?;
+            let home = templates::mount_source(&cid, plan::SANDBOX_ROOT).filter(|(kind, src)| kind == "volume" && !src.is_empty());
+            let podman = crate::setup::is_podman();
+            if home.is_some() || podman {
+                let stage = format!("osbx-template-stage:{}", netpolicy::now());
+                commit(&cid, &stage, &disown)?;
+                let helper = format!("osbx-template-copy-{}", std::process::id());
+                let volume = home.map(|(_, src)| format!("{src}:/osbx-src:ro"));
+                let mut a = vec!["run", "--name", &helper, "--user", "0", "--entrypoint", "/bin/sh"];
+                let mut script = "set -e".to_string();
+                if podman {
+                    // As in the gateway drop-in, so that files keep their owner.
+                    a.push("--userns=keep-id");
+                    // Mount points of the running sandbox; OpenShell refuses an image with them.
+                    script.push_str("; rm -rf /.openshell");
                 }
-                _ => commit(&cid, &tag, &changes)?,
+                if let Some(v) = &volume {
+                    a.extend(["-v", v.as_str()]);
+                    script.push_str("; rm -rf /opt/osbx/home; mkdir -p /opt/osbx/home; cp -a /osbx-src/. /opt/osbx/home/");
+                }
+                a.extend([stage.as_str(), "-c", script.as_str()]);
+                let r = templates::docker_status(&a, ctx.os.dry_run).and_then(|()| commit(&helper, &tag, &changes));
+                let _ = templates::docker(&["rm", "-f", &helper]);
+                let _ = templates::docker(&["rmi", &stage]);
+                r?;
+            } else {
+                commit(&cid, &tag, &changes)?;
             }
             if let Some(o) = output {
                 templates::docker_status(&["save", "-o", &o.to_string_lossy(), &tag], ctx.os.dry_run)?;
@@ -1286,6 +1303,9 @@ fn mcp_authorize(ctx: &Ctx, name: &str, scopes: &[String], no_scope: bool) -> Re
 // ------------------------------------------------------------------ daemon
 
 pub fn daemon_up(ctx: &Ctx) -> Result<()> {
+    if crate::setup::is_podman() {
+        bail!("osbx runs a gateway of its own only on Docker. With Podman it uses the one from OpenShell's package: osbx setup");
+    }
     let share = std::env::var_os("HOME").map(std::path::PathBuf::from).into_iter().collect();
     gateway::up(
         &ctx.os,
@@ -1316,6 +1336,11 @@ pub fn daemon(ctx: &Ctx, cmd: DaemonCmd) -> Result<i32> {
             Ok(0)
         }
         DaemonCmd::Restart => {
+            if crate::setup::is_podman() {
+                crate::setup::restart_gateway(ctx.os.dry_run)?;
+                crate::setup::wait_for_gateway(&ctx.os)?;
+                return Ok(0);
+            }
             daemon_up(ctx)?;
             Ok(0)
         }
@@ -1345,13 +1370,21 @@ pub fn daemon(ctx: &Ctx, cmd: DaemonCmd) -> Result<i32> {
             }
             Ok(if healthy { 0 } else { 1 })
         }
+        DaemonCmd::Logs { follow, tail } if crate::setup::is_podman() => {
+            let mut c = std::process::Command::new("journalctl");
+            c.args(["--user", "-u", "openshell-gateway", "-n", &tail.to_string()]);
+            if follow {
+                c.arg("-f");
+            }
+            Ok(c.status().context("running journalctl")?.code().unwrap_or(1))
+        }
         DaemonCmd::Logs { follow, tail } => {
             let mut a = vec!["logs".to_string(), "--tail".into(), tail.to_string()];
             if follow {
                 a.push("--follow".into());
             }
             a.push(gateway::CONTAINER.into());
-            Ok(std::process::Command::new("docker").args(&a).status().context("running docker")?.code().unwrap_or(1))
+            Ok(std::process::Command::new(crate::setup::engine()).args(&a).status().with_context(|| format!("running {}", crate::setup::engine()))?.code().unwrap_or(1))
         }
         DaemonCmd::LogLevel { cmd } => match cmd {
             None => {
@@ -1556,7 +1589,7 @@ pub fn df(fmt: &FmtArgs, verbose: bool) -> Result<i32> {
         out::structured(fmt.get(), &Value::Array(v))?;
         return Ok(0);
     }
-    Ok(std::process::Command::new("docker").args(&a).status().context("running docker")?.code().unwrap_or(1))
+    Ok(std::process::Command::new(crate::setup::engine()).args(&a).status().with_context(|| format!("running {}", crate::setup::engine()))?.code().unwrap_or(1))
 }
 
 // --------------------------------------------------------------------- env
@@ -1682,7 +1715,7 @@ fn env_apply(
         for (host, r) in &f.registries {
             let pw = r.secret.resolve().with_context(|| format!("registries.{host}"))?;
             let user = r.username.as_ref().map(|u| u.resolve()).transpose()?;
-            let mut c = std::process::Command::new("docker");
+            let mut c = std::process::Command::new(crate::setup::engine());
             c.args(["login", host, "--password-stdin"]);
             if let Some(u) = &user {
                 c.args(["--username", u]);
@@ -1692,7 +1725,7 @@ fn env_apply(
                 use std::io::Write;
                 child.stdin.take().unwrap().write_all(pw.as_bytes())?;
                 if !child.wait()?.success() {
-                    bail!("docker login {host} failed");
+                    bail!("{} login {host} failed", crate::setup::engine());
                 }
             }
         }
@@ -2058,8 +2091,9 @@ pub fn kit_cmd(ctx: &Ctx, cmd: KitCmd) -> Result<i32> {
                 }
                 return Ok(0);
             }
+            crate::setup::require_buildx("pushing a v3 kit")?;
             let desc = kit_blob(&dir)?;
-            let st = std::process::Command::new("docker")
+            let st = std::process::Command::new(crate::setup::engine())
                 .args(["buildx", "build", "--push", "--provenance=mode=max", "-t", &reference, "-f"])
                 .arg(&desc)
                 .arg(&dir)
@@ -2110,6 +2144,7 @@ pub fn kit_cmd(ctx: &Ctx, cmd: KitCmd) -> Result<i32> {
         }
         KitCmd::Provenance { reference, fmt, verify } => {
             let img = crate::kits::normalize_oci(&reference);
+            crate::setup::require_buildx("kit provenance")?;
             let raw = templates::docker(&["buildx", "imagetools", "inspect", &img, "--format", "{{json .Provenance}}"])?;
             let prov: Value = serde_json::from_str(raw.trim()).unwrap_or(Value::Null);
             if prov.is_null() || prov == json!({}) {
@@ -2132,15 +2167,16 @@ pub fn kit_cmd(ctx: &Ctx, cmd: KitCmd) -> Result<i32> {
             }
             Ok(0)
         }
+        KitCmd::Builder { .. } if crate::setup::is_podman() => crate::setup::require_buildx("kit builder").map(|()| 0),
         KitCmd::Builder { cmd } => match cmd {
-            BuilderCmd::Status => Ok(std::process::Command::new("docker").args(["buildx", "inspect"]).status()?.code().unwrap_or(1)),
+            BuilderCmd::Status => Ok(std::process::Command::new(crate::setup::engine()).args(["buildx", "inspect"]).status()?.code().unwrap_or(1)),
             BuilderCmd::Rm { force } => {
                 if !out::confirm("Remove the kit build cache?", force, ctx.no_input, "--force")? {
                     bail!("aborted");
                 }
-                Ok(std::process::Command::new("docker").args(["buildx", "prune", "--all", "--force"]).status()?.code().unwrap_or(1))
+                Ok(std::process::Command::new(crate::setup::engine()).args(["buildx", "prune", "--all", "--force"]).status()?.code().unwrap_or(1))
             }
-            BuilderCmd::History(raw) => Ok(std::process::Command::new("docker").args(["buildx", "history"]).args(&raw.args).status()?.code().unwrap_or(1)),
+            BuilderCmd::History(raw) => Ok(std::process::Command::new(crate::setup::engine()).args(["buildx", "history"]).args(&raw.args).status()?.code().unwrap_or(1)),
         },
     }
 }

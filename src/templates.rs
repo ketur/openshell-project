@@ -1,4 +1,4 @@
-//! sbx `template`: sandbox snapshots as images in the local Docker store.
+//! sbx `template`: sandbox snapshots as images in the local Docker or Podman store.
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -6,22 +6,25 @@ use std::process::{Command, Stdio};
 
 pub const LABEL: &str = "osbx.template";
 
+/// Values that stop OpenShell from taking a container for one of its sandboxes.
+pub const OPENSHELL_LABELS: [&str; 3] = ["openshell.managed=false", "openshell.ai/sandbox-id=\"\"", "openshell.ai/sandbox-name=\"\""];
+
 pub fn docker(args: &[&str]) -> Result<String> {
-    let o = Command::new("docker").args(args).stdin(Stdio::null()).output().context("running docker")?;
+    let o = Command::new(crate::setup::engine()).args(args).stdin(Stdio::null()).output().with_context(|| format!("running {}", crate::setup::engine()))?;
     if !o.status.success() {
-        bail!("docker {} failed: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim());
+        bail!("{} {} failed: {}", crate::setup::engine(), args.join(" "), String::from_utf8_lossy(&o.stderr).trim());
     }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
 pub fn docker_status(args: &[&str], dry_run: bool) -> Result<()> {
-    eprintln!("+ docker {}", args.join(" "));
+    eprintln!("+ {} {}", crate::setup::engine(), args.join(" "));
     if dry_run {
         return Ok(());
     }
-    let st = Command::new("docker").args(args).status().context("running docker")?;
+    let st = Command::new(crate::setup::engine()).args(args).status().with_context(|| format!("running {}", crate::setup::engine()))?;
     if !st.success() {
-        bail!("docker {} failed", args.first().copied().unwrap_or_default());
+        bail!("{} {} failed", crate::setup::engine(), args.first().copied().unwrap_or_default());
     }
     Ok(())
 }
@@ -37,7 +40,7 @@ pub fn container_of(id: &str) -> Result<String> {
         .filter_map(|l| l.split_once('\t'))
         .find(|(_, role)| *role != "supervisor")
         .map(|(cid, _)| cid.to_string())
-        .with_context(|| format!("no Docker workload container for sandbox {id} (is the gateway using the docker driver?)"))
+        .with_context(|| format!("no workload container for sandbox {id} in {} (does the setting sandbox.driver match the gateway?)", crate::setup::engine()))
 }
 
 /// The volume (or bind source) mounted at `dest` in container `cid`.
@@ -58,7 +61,8 @@ pub fn image_env(image: &str) -> Vec<(String, String)> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|e| e.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
-        .filter(|(k, _)| k != "HOME")
+        // The last two are about the container a snapshot was taken from.
+        .filter(|(k, _)| !matches!(k.as_str(), "HOME" | "HOSTNAME" | "container"))
         .collect()
 }
 
@@ -92,30 +96,43 @@ impl Image {
 }
 
 pub fn images(filters: &[&str]) -> Result<Vec<Image>> {
-    let mut args = vec!["images", "--no-trunc", "--digests", "--format", "{{json .}}"];
+    // Field by field: `{{json .}}` has other names and types in Podman.
+    const FIELDS: &str = "{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Digest}}\t{{.CreatedAt}}\t{{.Size}}";
+    let mut args = vec!["images", "--no-trunc", "--digests", "--format", FIELDS];
     for f in filters {
         args.extend(["--filter", f]);
     }
-    let out = docker(&args)?;
-    Ok(out
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .map(|v| {
-            let g = |k: &str| v[k].as_str().unwrap_or("").to_string();
-            Image {
-                repository: g("Repository"),
-                tag: g("Tag"),
-                id: g("ID"),
-                digest: g("Digest"),
-                created: g("CreatedAt"),
-                size: g("Size"),
-            }
-        })
-        .collect())
+    Ok(docker(&args)?.lines().filter_map(parse_image).collect())
+}
+
+fn parse_image(line: &str) -> Option<Image> {
+    let f: Vec<&str> = line.split('\t').collect();
+    let [repository, tag, id, digest, created, size] = f[..] else { return None };
+    Some(Image {
+        repository: repository.into(),
+        tag: tag.into(),
+        id: id.into(),
+        digest: digest.into(),
+        created: created.into(),
+        size: size.into(),
+    })
 }
 
 /// Unix seconds an image was created.
 pub fn created_secs(id: &str) -> Option<u64> {
     let t = docker(&["image", "inspect", "--format", "{{.Created}}", id]).ok()?;
     crate::out::parse_until(t.trim().get(..19)?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_lines() {
+        let i = parse_image("localhost/osbx/gpu-agent\tlatest\tsha256:ab\tsha256:cd\t2026-12-24 01:17:24 +0000 UTC\t1.04 GB").unwrap();
+        assert_eq!((i.reference().as_str(), i.size.as_str()), ("localhost/osbx/gpu-agent:latest", "1.04 GB"));
+        assert_eq!(parse_image("<none>\t<none>\tsha256:ab\t<none>\tx\t1B").unwrap().reference(), "sha256:ab");
+        assert!(parse_image("").is_none());
+    }
 }

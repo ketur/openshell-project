@@ -53,10 +53,10 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "sandbox.driver",
         kind: Kind::Str,
-        default: || json!("docker"),
+        default: || json!(crate::setup::default_driver()),
         env: Some("OSBX_DRIVER"),
         restart: false,
-        description: "OpenShell compute driver of the gateway (docker or podman)",
+        description: "OpenShell compute driver of the gateway: docker or podman (default: the one installed)",
     },
     Setting {
         key: "skills.defaultMode",
@@ -223,6 +223,11 @@ pub fn get_str(key: &str) -> String {
         Ok((v, _)) => v.to_string(),
         Err(_) => String::new(),
     }
+}
+
+/// Neither the environment nor the user has chosen a value.
+pub fn is_default(key: &str) -> bool {
+    find(key).is_ok_and(|s| eval(s).1 == "default")
 }
 
 pub fn get_bool(key: &str) -> bool {

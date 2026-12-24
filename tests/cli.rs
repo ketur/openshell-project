@@ -102,6 +102,8 @@ impl Env {
             .env("HOME", &self.root)
             // No GPUs and no docker image checks in tests.
             .env("OSBX_GPUS", "none")
+            // Whatever is installed here.
+            .env("OSBX_DRIVER", "docker")
             .env_remove("OSBX_IMAGE")
             .env_remove("OSBX_GATEWAY")
             .env_remove("OSBX_DEBUG")
@@ -792,4 +794,61 @@ lifecycle:
     e.ok(&["env", "rm", "-f", "--env-arg", "level=high"]);
     assert_eq!(e.find("sandbox delete"), "sandbox delete codex-my-proj");
     assert!(std::fs::read_to_string(e.ws().join("hook.txt")).unwrap().contains("removed"));
+}
+
+#[test]
+fn podman_driver() {
+    let e = Env::new("podman");
+    let run = |args: &[&str]| e.cmd(args).env("OSBX_DRIVER", "podman").output().unwrap();
+    let o = run(&["gateway-config", "--bind-mounts"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let cfg = std::fs::read_to_string(e.root.join("config/openshell/gateway.d/50-osbx.toml")).unwrap();
+    assert!(cfg.contains("[openshell.drivers.podman]") && cfg.contains("enable_bind_mounts = true") && !cfg.contains("drivers.docker"), "{cfg}");
+    // The workspace mount goes to the driver the gateway runs.
+    let o = run(&["create", "--name", "p1", "claude", "."]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let create = e.find("sandbox create");
+    assert!(create.contains(r#"--driver-config-json {"podman":{"mounts":[{"#), "{create}");
+    // osbx's own gateway container is Docker-only.
+    let o = run(&["daemon", "start"]);
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("osbx setup"));
+}
+
+/// The gateway takes any container with a sandbox's labels for the sandbox, and
+/// deletes the sandbox when that container goes away.
+#[test]
+fn template_save_disowns_its_helper() {
+    use std::os::unix::fs::PermissionsExt;
+    for engine in ["docker", "podman"] {
+        let e = Env::new(&format!("save-{engine}"));
+        let fake = e.root.join("bin").join(engine);
+        std::fs::write(&fake, format!(r#"#!/bin/sh
+echo "engine $*" >> "{}"
+case "$*" in
+  "ps "*) printf 'cid1\tsandbox\n' ;;
+  *".Mounts"*) echo '[{{"Type":"volume","Name":"home1","Destination":"/sandbox"}}]' ;;
+  *".Config.User"*) echo 1000:1000 ;;
+  "image inspect "*) echo '[{{"Config":{{"User":"","WorkingDir":"/sandbox"}}}}]' ;;
+esac
+"#, e.root.join("log").display())).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", e.root.join("bin").display(), std::env::var("PATH").unwrap());
+        let run = |args: &[&str]| {
+            let o = e.cmd(args).env("OSBX_DRIVER", engine).env("PATH", &path).output().unwrap();
+            assert!(o.status.success(), "{engine} {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        run(&["create", "--name", "s1", "claude", "."]);
+        e.clear_log();
+        run(&["template", "save", "s1", "snap:1"]);
+        let log = e.log();
+        let commits: Vec<&String> = log.iter().filter(|l| l.starts_with("engine commit ")).collect();
+        assert_eq!(commits.len(), 2, "{log:#?}");
+        for c in &commits {
+            assert!(c.contains("LABEL openshell.managed=false") && c.contains("LABEL openshell.ai/sandbox-id=\"\""), "{c}");
+        }
+        // The image runs as the sandbox did, not as the helper's root.
+        assert!(commits[1].contains("USER 1000:1000") && commits[1].ends_with(" snap:1"), "{}", commits[1]);
+        let helper = e.find("engine run ");
+        assert_eq!(helper.contains("--userns=keep-id") && helper.contains("rm -rf /.openshell"), engine == "podman", "{helper}");
+    }
 }

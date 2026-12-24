@@ -7,7 +7,16 @@ What `ketur/openshell-project` changes on top of
 
 ### Added
 - `scripts/install.sh` and `scripts/build-static.sh` can build with Podman when there is neither
-  Rust nor Docker. This is about building osbx only; running it on Podman still needs setup by hand.
+  Rust nor Docker.
+- osbx runs on Podman without setup by hand, with OpenShell 0.1.12 or newer. It picks Podman when
+  Docker is not installed, and `osbx setup` configures the gateway from OpenShell's package. See
+  "Podman" in the README for what this changes on the gateway and what still needs Docker.
+
+### Fixed
+- `osbx template save` could delete the sandbox it saved: the gateway took the helper container for
+  the sandbox. Seen on Podman; the fix applies to Docker too.
 
 ### Changed
+- `osbx setup --package-gateway` stops with an error on OpenShell older than 0.1.12, whose gateway
+  ignores the settings osbx writes.
 - Installer, README, CI and the Claude Code plugin point to this fork. The installer builds `dev`.

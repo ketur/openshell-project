@@ -295,7 +295,7 @@ pub struct CreateReq<'a> {
 
 pub fn ensure_image(image: &str, pull: Option<PullPolicy>, dry_run: bool) -> Result<()> {
     let present = || {
-        std::process::Command::new("docker")
+        std::process::Command::new(crate::setup::engine())
             .args(["image", "inspect", image])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -309,7 +309,7 @@ pub fn ensure_image(image: &str, pull: Option<PullPolicy>, dry_run: bool) -> Res
         Some(PullPolicy::Never) | None => false,
     };
     if pull_now {
-        crate::templates::docker_status(&["pull", image], dry_run)?;
+        crate::templates::docker_status(&["pull", &crate::setup::pull_ref(image)], dry_run)?;
     }
     if pull == Some(PullPolicy::Never) && !dry_run && !present() {
         bail!("image {image} is not present locally and --pull never was given");
@@ -374,7 +374,7 @@ pub fn create(ctx: &Ctx, req: CreateReq) -> Result<Record> {
         None => {
             let i = o.template.clone().unwrap_or_else(|| settings::get_str("sandbox.image"));
             ensure_image(&i, o.pull, ctx.os.dry_run)?;
-            i
+            crate::setup::sandbox_image_ref(&i)
         }
     };
     let gpus_s = o.gpus.clone().or(kp.gpus.clone()).unwrap_or_else(|| settings::get_str("sandbox.gpus"));
@@ -1064,7 +1064,7 @@ pub fn rm_one(ctx: &Ctx, rec: &mut Record) -> Result<()> {
         state::remove(&rec.name);
         let _ = std::fs::remove_file(state::state_dir().join("policies").join(format!("{}.yaml", rec.id)));
         if !rec.kits.is_empty() {
-            let _ = std::process::Command::new("docker").args(["rmi", &crate::kits::kit_tag(&rec.id)]).output();
+            let _ = std::process::Command::new(crate::setup::engine()).args(["rmi", &crate::kits::kit_tag(&rec.id)]).output();
         }
     }
     Ok(())

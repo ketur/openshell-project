@@ -286,17 +286,20 @@ fn real_main(cli: Cli) -> Result<i32> {
                 Ok(0)
             }
             GatewayCmd::Status => {
-                let _ = std::process::Command::new("docker")
-                    .args(["ps", "-a", "--filter", &format!("name=^{}$", gateway::CONTAINER)])
-                    .status();
+                if !setup::is_podman() {
+                    let _ = std::process::Command::new("docker")
+                        .args(["ps", "-a", "--filter", &format!("name=^{}$", gateway::CONTAINER)])
+                        .status();
+                }
                 ctx.os.run(&s(&["status"]))
             }
         },
         Cmd::GatewayConfig { bind_mounts, dir, print, restart } => {
             if print {
-                print!("{}", assets::gateway_dropin(bind_mounts));
+                print!("{}", assets::gateway_dropin(setup::engine(), bind_mounts));
                 return Ok(0);
             }
+            setup::check_dropin_support(&ctx.os)?;
             setup::write_gateway_dropin(&dir.unwrap_or_else(state::gateway_dropin_dir), bind_mounts, ctx.os.dry_run)?;
             if restart {
                 setup::restart_gateway(ctx.os.dry_run)?;
@@ -358,9 +361,16 @@ fn tui(ctx: &Ctx) -> Result<i32> {
 
 /// `osbx setup`: gateway, image, and secrets from the environment.
 fn setup(ctx: &Ctx, no_bind_mounts: bool, skip_image: bool, package_gateway: bool) -> Result<i32> {
-    if package_gateway {
+    // osbx runs a gateway of its own only on Docker.
+    if package_gateway || setup::is_podman() {
+        setup::check_dropin_support(&ctx.os)?;
         setup::write_gateway_dropin(&state::gateway_dropin_dir(), !no_bind_mounts, ctx.os.dry_run)?;
         setup::restart_gateway(ctx.os.dry_run)?;
+        setup::wait_for_gateway(&ctx.os)?;
+        if gpu::local_gpu_count().unwrap_or(0) == 0 && gpu::cdi_specs().is_empty() && settings::is_default("sandbox.gpus") && !ctx.os.dry_run {
+            settings::set("sandbox.gpus", "none")?;
+            eprintln!("osbx: no NVIDIA GPU here, so sandboxes get none (undo: osbx settings unset sandbox.gpus)");
+        }
     } else if !ctx.os.probe_ok(&s(&["status"])) || no_bind_mounts {
         if no_bind_mounts && !ctx.os.dry_run {
             settings::set("daemon.bindMounts", "false")?;

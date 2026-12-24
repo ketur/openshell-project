@@ -1,0 +1,14 @@
+# Written by `osbx gateway-config`. OpenShell gateway drop-in config:
+# merged over ~/.config/openshell/gateway.toml. Restart the gateway after
+# changing it (systemctl --user restart openshell-gateway).
+[openshell]
+version = 2
+
+[openshell.drivers.podman]
+# osbx passes {"podman":{"cdi_devices":[...],"mounts":[...]}} to pin GPUs and
+# to bind-mount workspaces.
+allow_driver_config = true
+# Your user ID is the same inside and outside, so that the agent (which has
+# your user ID in the osbx image) can write to a mounted workspace and what it
+# creates there belongs to you.
+userns = "keep-id"

@@ -251,7 +251,7 @@ pub fn load(reference: &str, o: &LoadOpts) -> Result<Kit> {
         Ok(None) => {}
         Err(e) => {
             if o.verbose {
-                eprintln!("osbx: registry lookup of {image} failed ({e:#}); trying docker pull");
+                eprintln!("osbx: registry lookup of {image} failed ({e:#}); trying {} pull", crate::setup::engine());
             }
         }
     }
@@ -260,7 +260,7 @@ pub fn load(reference: &str, o: &LoadOpts) -> Result<Kit> {
 }
 
 fn image_present(image: &str) -> bool {
-    Command::new("docker").args(["image", "inspect", image]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    Command::new(crate::setup::engine()).args(["image", "inspect", image]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
 fn pull_image(image: &str, pull: Option<crate::cli::PullPolicy>, verbose: bool) -> Result<()> {
@@ -276,7 +276,7 @@ fn pull_image(image: &str, pull: Option<crate::cli::PullPolicy>, verbose: bool) 
         Some(Missing) | None => !image_present(image),
     };
     if need {
-        run(Command::new("docker").args(["pull", "--quiet", image]), &format!("docker pull {image}"), verbose)
+        run(Command::new(crate::setup::engine()).args(["pull", "--quiet", &crate::setup::pull_ref(image)]), &format!("{} pull {image}", crate::setup::engine()), verbose)
             .with_context(|| format!("pulling kit {image}"))?;
     }
     Ok(())
@@ -350,8 +350,10 @@ fn build(dir: &Path, desc: &Path, stem: &str, o: &LoadOpts) -> Result<String> {
         }
         format!("{h:016x}")
     };
+    // A v3 kit is built by its own BuildKit frontend.
+    crate::setup::require_buildx(&format!("building kit {stem}"))?;
     let tag = format!("osbx-kit/{}:{}", sanitize(stem), &hash[..12]);
-    let mut c = Command::new("docker");
+    let mut c = Command::new(crate::setup::engine());
     c.args(["buildx", "build", "--load", "-t", &tag, "-f"]).arg(desc);
     for b in &build_args {
         c.args(["--build-arg", b]);
@@ -377,10 +379,10 @@ fn arg_value<'a>(args: &'a [(Option<String>, String, String)], kit: &str, name: 
 
 /// Read the staged descriptor(s) and image config of a v3 kit image.
 fn load_image(image: &str, reference: &str, stem: Option<&str>, _o: &LoadOpts) -> Result<Kit> {
-    let cid = run(Command::new("docker").args(["create", image, "true"]), &format!("docker create {image}"), false)?.trim().to_string();
+    let cid = run(Command::new(crate::setup::engine()).args(["create", image, "true"]), &format!("{} create {image}", crate::setup::engine()), false)?.trim().to_string();
     let dir = scratch("stage")?;
-    let copied = Command::new("docker").args(["cp", &format!("{cid}:{STAGE_DIR}")]).arg(&dir).output();
-    let _ = Command::new("docker").args(["rm", "-f", &cid]).output();
+    let copied = Command::new(crate::setup::engine()).args(["cp", &format!("{cid}:{STAGE_DIR}")]).arg(&dir).output();
+    let _ = Command::new(crate::setup::engine()).args(["rm", "-f", &cid]).output();
     match copied {
         Ok(o) if o.status.success() => {}
         _ => bail!("{reference} is not a sandbox kit (no {STAGE_DIR} in the image); use it with -t/--template instead"),
@@ -402,7 +404,7 @@ fn load_image(image: &str, reference: &str, stem: Option<&str>, _o: &LoadOpts) -
     let mut kit = from_descriptor(serde_json::to_value(v)?, own, reference)?;
     kit.image = Some(image.to_string());
     // Image config: launch contract and env.
-    let cfg: Value = serde_json::from_str(&run(Command::new("docker").args(["image", "inspect", "--format", "{{json .Config}}", image]), "docker image inspect", false)?).unwrap_or(Value::Null);
+    let cfg: Value = serde_json::from_str(&run(Command::new(crate::setup::engine()).args(["image", "inspect", "--format", "{{json .Config}}", image]), "image inspect", false)?).unwrap_or(Value::Null);
     let list = |k: &str| cfg[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>());
     kit.entrypoint = list("Entrypoint");
     kit.cmd = list("Cmd");
@@ -424,19 +426,26 @@ fn load_image(image: &str, reference: &str, stem: Option<&str>, _o: &LoadOpts) -
 
 /// The descriptor stem from the manifest annotation (registry images only).
 fn annotation_stem(image: &str) -> Option<String> {
-    let raw = Command::new("docker").args(["buildx", "imagetools", "inspect", "--raw", image]).output().ok()?;
+    let stem = |desc: &Value| {
+        let d: Value = serde_json::from_str(desc.as_str()?).ok()?;
+        d.get("stem").and_then(Value::as_str).map(String::from)
+    };
+    if crate::setup::is_podman() {
+        // Podman keeps the annotations of a pulled image; it has no imagetools.
+        let out = Command::new("podman").args(["image", "inspect", "--format", "{{json .Annotations}}", image]).output().ok()?;
+        return stem(&serde_json::from_slice::<Value>(&out.stdout).ok()?["vnd.docker.sandbox.kit.descriptor"]);
+    }
+    let raw = Command::new(crate::setup::engine()).args(["buildx", "imagetools", "inspect", "--raw", image]).output().ok()?;
     let v: Value = serde_json::from_slice(&raw.stdout).ok()?;
     let manifest = if v.get("manifests").is_some() {
         let d = v["manifests"].as_array()?.iter().find(|m| m["annotations"]["vnd.docker.reference.type"].is_null())?["digest"].as_str()?.to_string();
         let repo = image.rsplit_once(':').map(|(r, _)| r).unwrap_or(image);
-        let raw = Command::new("docker").args(["buildx", "imagetools", "inspect", "--raw", &format!("{repo}@{d}")]).output().ok()?;
+        let raw = Command::new(crate::setup::engine()).args(["buildx", "imagetools", "inspect", "--raw", &format!("{repo}@{d}")]).output().ok()?;
         serde_json::from_slice::<Value>(&raw.stdout).ok()?
     } else {
         v
     };
-    let desc = manifest["annotations"]["vnd.docker.sandbox.kit.descriptor"].as_str()?;
-    let d: Value = serde_json::from_str(desc).ok()?;
-    d.get("stem").and_then(Value::as_str).map(String::from)
+    stem(&manifest["annotations"]["vnd.docker.sandbox.kit.descriptor"])
 }
 
 /// Normalize a v3 descriptor.
@@ -1196,18 +1205,18 @@ pub fn assemble(tag: &str, dockerfile: &str, mixins: &[Kit], extra: &[(String, S
     }
     std::fs::write(ctx.join("Dockerfile"), dockerfile)?;
     if verbose || dry_run {
-        eprintln!("+ docker build -t {tag} {} <<'EOF'\n{dockerfile}EOF", ctx.display());
+        eprintln!("+ {} build -t {tag} {} <<'EOF'\n{dockerfile}EOF", crate::setup::engine(), ctx.display());
     }
     if dry_run {
         return Ok(vec![]);
     }
     eprintln!("osbx: assembling kit composition {tag}");
-    run(Command::new("docker").args(["build", "-q", "-t", tag]).arg(&ctx), "docker build (kit composition)", verbose)?;
+    run(Command::new(crate::setup::engine()).args(["build", "-q", "-t", tag]).arg(&ctx), "image build (kit composition)", verbose)?;
     let _ = std::fs::remove_dir_all(&ctx);
     // Top-level directories (for the Landlock read-only list).
-    let cid = run(Command::new("docker").args(["create", tag, "true"]), "docker create", false)?.trim().to_string();
-    let out = Command::new("docker").args(["cp", &format!("{cid}:/usr/share/osbx/rootdirs"), "-"]).output();
-    let _ = Command::new("docker").args(["rm", "-f", &cid]).output();
+    let cid = run(Command::new(crate::setup::engine()).args(["create", tag, "true"]), "container create", false)?.trim().to_string();
+    let out = Command::new(crate::setup::engine()).args(["cp", &format!("{cid}:/usr/share/osbx/rootdirs"), "-"]).output();
+    let _ = Command::new(crate::setup::engine()).args(["rm", "-f", &cid]).output();
     let mut dirs = vec![];
     if let Ok(o) = out {
         let mut a = tar_entries(&o.stdout);
