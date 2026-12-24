@@ -5,7 +5,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/ketur/openshell-project/dev/scripts/install.sh | OSBX_GUI=1 sh
 #
 # Builds osbx from source: with cargo when it is installed, otherwise as a
-# static binary in a rust:alpine Docker container. Downloads the prebuilt
+# static binary in a rust:alpine container (Docker or Podman). Downloads the prebuilt
 # osbx-gui from the GitHub release and checks it against SHA256SUMS. Installs
 # to $OSBX_INSTALL_DIR (default: ~/.local/bin).
 #
@@ -13,7 +13,7 @@
 #   OSBX_INSTALL_DIR  where to put the binaries (default: ~/.local/bin)
 #   OSBX_REF          git branch, tag or commit to build (default: dev)
 #   OSBX_REPO         git repository (default: the GitHub repository)
-#   OSBX_BUILD        cargo or docker (default: cargo when available)
+#   OSBX_BUILD        cargo, docker or podman (default: the first one available)
 #   OSBX_GUI          1: also install osbx-gui; only: install just osbx-gui
 #                     (default: osbx only)
 #   OSBX_GUI_VERSION  release tag of osbx-gui, e.g. v0.1.0 (default: OSBX_REF
@@ -90,8 +90,10 @@ have git || die "git is required"
 build=${OSBX_BUILD:-}
 if [ -z "$build" ]; then
   if have cargo; then build=cargo
-  elif have docker; then build=docker
-  else die "install Rust (https://rustup.rs) or Docker to build osbx"
+  # podman-docker installs a `docker` command that is Podman.
+  elif have docker && ! docker --version 2>/dev/null | grep -qi podman; then build=docker
+  elif have podman; then build=podman
+  else die "install Rust (https://rustup.rs), Docker or Podman to build osbx"
   fi
 fi
 
@@ -114,7 +116,16 @@ case $build in
       cargo build --quiet --release --locked
     bin="$work/src/target/release/osbx"
     ;;
-  *) die "OSBX_BUILD must be cargo or docker" ;;
+  podman)
+    say "building a static binary in Podman (a few minutes)"
+    # keep-id: rootless Podman would map our user ID to one that cannot write to /src.
+    podman run --rm --userns=keep-id --security-opt label=disable -u "$(id -u):$(id -g)" \
+      -e CARGO_HOME=/tmp/cargo -e CARGO_TARGET_DIR=/src/target \
+      -v "$work/src:/src" -w /src "${RUST_IMAGE:-docker.io/library/rust:1-alpine}" \
+      cargo build --quiet --release --locked
+    bin="$work/src/target/release/osbx"
+    ;;
+  *) die "OSBX_BUILD must be cargo, docker or podman" ;;
 esac
 
 install -m 0755 "$bin" "$dest/osbx"
@@ -128,6 +139,6 @@ case ":$PATH:" in
 esac
 
 have openshell || say "next: install the OpenShell CLI (https://github.com/NVIDIA/OpenShell)"
-have docker || say "next: install Docker"
+have docker || have podman || say "next: install Docker"
 say "then run: osbx setup"
 say "agent skills for osbx: npx skills add ketur/openshell-project"

@@ -108,7 +108,7 @@ curl -fsSL https://raw.githubusercontent.com/ketur/openshell-project/dev/scripts
 ```
 
 The script builds osbx from source and installs it to `~/.local/bin`. It
-needs `git` and either Rust (`cargo`) or Docker; without Rust it builds a
+needs `git` and Rust (`cargo`), Docker or Podman; without Rust it builds a
 static binary in a `rust:alpine` container. Either way it takes a few
 minutes. You can change its behavior with environment variables:
 
@@ -116,7 +116,7 @@ minutes. You can change its behavior with environment variables:
 |---|---|---|
 | `OSBX_INSTALL_DIR` | `~/.local/bin` | where to install the binary |
 | `OSBX_REF` | `dev` | branch, tag or commit to build |
-| `OSBX_BUILD` | `cargo` if installed, else `docker` | how to build |
+| `OSBX_BUILD` | the first one installed of `cargo`, `docker`, `podman` | how to build |
 | `OSBX_GUI` | unset | `1` also installs the [desktop app](gui/README.md), `only` installs just the app |
 | `OSBX_GUI_VERSION` | `OSBX_REF` if it is a `v*` tag, else the latest release | which release to download the app from |
 
