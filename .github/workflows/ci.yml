@@ -1,12 +1,12 @@
 # Lint, test and build osbx and osbx-gui for Linux.
-# Every run uploads the binaries as artifacts; a `v*` tag also publishes them
+# Every run uploads the binaries as artifacts; a `v*.*.*.*` tag also publishes them
 # as a GitHub release.
 name: CI
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches: [main, dev]
+    tags: ["v*.*.*.*"]  # v0.2.0.1: releases of this fork, never upstream's v0.2.0 (FORK.md)
   pull_request:
   workflow_dispatch:
 

@@ -34,7 +34,7 @@ The installer downloads the prebuilt app from the latest GitHub release,
 next to `osbx` in `~/.local/bin`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/jonaswre/openshell-project/main/scripts/install.sh | OSBX_GUI=1 sh
+curl -fsSL https://raw.githubusercontent.com/ketur/openshell-project/dev/scripts/install.sh | OSBX_GUI=1 sh
 ```
 
 `OSBX_GUI=only` installs just the app. The binaries are built for x86_64 and

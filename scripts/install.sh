@@ -1,8 +1,8 @@
 #!/bin/sh
 # Install osbx, and optionally the osbx-gui desktop app.
 #
-#   curl -fsSL https://raw.githubusercontent.com/jonaswre/openshell-project/main/scripts/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/jonaswre/openshell-project/main/scripts/install.sh | OSBX_GUI=1 sh
+#   curl -fsSL https://raw.githubusercontent.com/ketur/openshell-project/dev/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/ketur/openshell-project/dev/scripts/install.sh | OSBX_GUI=1 sh
 #
 # Builds osbx from source: with cargo when it is installed, otherwise as a
 # static binary in a rust:alpine Docker container. Downloads the prebuilt
@@ -11,7 +11,7 @@
 #
 # Environment:
 #   OSBX_INSTALL_DIR  where to put the binaries (default: ~/.local/bin)
-#   OSBX_REF          git branch, tag or commit to build (default: main)
+#   OSBX_REF          git branch, tag or commit to build (default: dev)
 #   OSBX_REPO         git repository (default: the GitHub repository)
 #   OSBX_BUILD        cargo or docker (default: cargo when available)
 #   OSBX_GUI          1: also install osbx-gui; only: install just osbx-gui
@@ -20,8 +20,8 @@
 #                     when it is a v* tag, otherwise the latest release)
 set -eu
 
-repo=${OSBX_REPO:-https://github.com/jonaswre/openshell-project}
-ref=${OSBX_REF:-main}
+repo=${OSBX_REPO:-https://github.com/ketur/openshell-project}
+ref=${OSBX_REF:-dev}
 dest=${OSBX_INSTALL_DIR:-$HOME/.local/bin}
 gui=${OSBX_GUI:-0}
 
@@ -130,4 +130,4 @@ esac
 have openshell || say "next: install the OpenShell CLI (https://github.com/NVIDIA/OpenShell)"
 have docker || say "next: install Docker"
 say "then run: osbx setup"
-say "agent skills for osbx: npx skills add jonaswre/openshell-project"
+say "agent skills for osbx: npx skills add ketur/openshell-project"

@@ -104,7 +104,7 @@ and applied live.
 ### Easy install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/jonaswre/openshell-project/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ketur/openshell-project/dev/scripts/install.sh | sh
 ```
 
 The script builds osbx from source and installs it to `~/.local/bin`. It
@@ -115,13 +115,13 @@ minutes. You can change its behavior with environment variables:
 | Variable | Default | Purpose |
 |---|---|---|
 | `OSBX_INSTALL_DIR` | `~/.local/bin` | where to install the binary |
-| `OSBX_REF` | `main` | branch, tag or commit to build |
+| `OSBX_REF` | `dev` | branch, tag or commit to build |
 | `OSBX_BUILD` | `cargo` if installed, else `docker` | how to build |
 | `OSBX_GUI` | unset | `1` also installs the [desktop app](gui/README.md), `only` installs just the app |
 | `OSBX_GUI_VERSION` | `OSBX_REF` if it is a `v*` tag, else the latest release | which release to download the app from |
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/jonaswre/openshell-project/main/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/ketur/openshell-project/dev/scripts/install.sh \
   | OSBX_INSTALL_DIR="$HOME/bin" sh
 ```
 
@@ -132,7 +132,7 @@ latest GitHub release (x86_64 or aarch64) and checks it against the release's
 missing.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/jonaswre/openshell-project/main/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/ketur/openshell-project/dev/scripts/install.sh \
   | OSBX_GUI=1 sh
 ```
 
@@ -146,7 +146,7 @@ Optionally, add `alias sbx=osbx` to your shell profile.
 ### With Cargo
 
 ```sh
-cargo install --locked --git https://github.com/jonaswre/openshell-project
+cargo install --locked --git https://github.com/ketur/openshell-project --branch dev
 ```
 
 ### From a checkout
@@ -789,13 +789,13 @@ skills for sbx:
 Install them for the agent on your machine:
 
 ```sh
-npx skills add jonaswre/openshell-project            # Claude Code, Codex, Cursor, Copilot, Gemini CLI, …
+npx skills add ketur/openshell-project            # Claude Code, Codex, Cursor, Copilot, Gemini CLI, …
 ```
 
 or as a Claude Code plugin (in the Claude Code prompt):
 
 ```text
-/plugin marketplace add jonaswre/openshell-project
+/plugin marketplace add ketur/openshell-project
 /plugin install osbx-skills@osbx
 ```
 
