@@ -1,0 +1,26 @@
+name: Pinned Rust
+description: Install the Rust version in rust-toolchain.toml, with Clippy, as the only one
+runs:
+  using: composite
+  steps:
+    - name: Read the version
+      id: pin
+      shell: bash
+      run: |
+        version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$GITHUB_ACTION_PATH/rust-toolchain.toml")
+        [ -n "$version" ] || { echo "::error::no channel in rust-toolchain.toml"; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ steps.pin.outputs.version }}
+        components: clippy
+    # rust-cache puts every installed toolchain into its key. With the runner's own Rust still
+    # there, each update of the runner image would throw the cache away despite the pin.
+    - name: Remove the runner's own Rust
+      shell: bash
+      run: |
+        rustup toolchain list --quiet | { grep -v "^$PINNED-" || true; } \
+          | xargs -r -n1 rustup toolchain uninstall
+        rustup toolchain list
+      env:
+        PINNED: ${{ steps.pin.outputs.version }}

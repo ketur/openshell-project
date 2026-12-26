@@ -68,7 +68,15 @@ again with every upstream version.
 git switch dev && git tag v0.2.0.1 && git push origin v0.2.0.1
 ```
 
-GitHub then builds the binaries and publishes them.
+GitHub then builds the binaries and publishes them. Other pushes are only linted and tested. For
+binaries without a release: `gh workflow run CI --ref dev`, then download them from that run.
 
 - **Never push all tags** (`git push --tags`). Upstream's tags would publish upstream's code as a
   release of this fork, without our changes.
+
+## Rust version in CI
+
+CI uses the version in `.github/actions/rust/rust-toolchain.toml`, because every change of it
+compiles everything again. Dependabot proposes a new one each quarter; merge it when CI passes. Do
+not wait for that when a dependency needs a newer Rust, or a release fixes a security problem or a
+compiler bug that affects us: change the line. Local builds and `scripts/install.sh` do not use it.
