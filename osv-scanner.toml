@@ -1,0 +1,33 @@
+# Findings of OSV-Scanner that are accepted for now. .github/workflows/dependencies.yml fails on every
+# other one. After the date in effectiveUntil it fails on that one again, as a reminder.
+# Never list an id that starts with MAL-: that is malware.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0724"
+effectiveUntil = 2027-02-01
+reason = "zbus, through gpui: another program on the D-Bus can cut the desktop app off from it. Fixed in 6.9.0 of 2026-12-26; there is no fix for 5.x, which gpui 0.3.0 needs too."
+
+# No vulnerabilities: these are no longer maintained.
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0449"
+reason = "unsafe-libyaml, through serde_yaml"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste, through gpui"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "ttf-parser, through gpui"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names, through gpui"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant, through gpui"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive, through gpui"

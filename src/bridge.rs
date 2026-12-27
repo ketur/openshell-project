@@ -721,6 +721,25 @@ pub mod agent {
             assert!(verify(&hk, &sig, session));
             assert!(!verify(&hk, &sig, b"other"));
         }
+
+        /// Key and signature are from OpenSSL.
+        #[test]
+        fn ecdsa_binding() {
+            let hex = |h: &str| -> Vec<u8> { (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect() };
+            let mut hk = s(b"ecdsa-sha2-nistp256");
+            hk.extend(s(b"nistp256"));
+            hk.extend(s(&hex(
+                "04ca510c8d21299eba29e962c1c56a4b81a6527e83ecfed3880c14300e0692ca68\
+                 ad51cf6f82ca2d21f3da0e9d0522bebbf3947fac8d75616753ff8d18461b7834",
+            )));
+            // SSH writes r with a leading zero, because its first bit is set.
+            let mut rs = s(&hex("00ad744db97b4b25bf7652ae3f86cc8b313eb1108e93cc1503469cc6be54824ca7"));
+            rs.extend(s(&hex("5b99bae7abcae58c95398afb99a9cd832d5caec45a6ca3d2756059ee0f8330ff")));
+            let mut sig = s(b"ecdsa-sha2-nistp256");
+            sig.extend(s(&rs));
+            assert!(verify(&hk, &sig, b"session-id-123"));
+            assert!(!verify(&hk, &sig, b"other"));
+        }
     }
 }
 

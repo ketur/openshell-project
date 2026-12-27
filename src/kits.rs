@@ -1425,6 +1425,22 @@ mod tests {
     }
 
     #[test]
+    fn zip_round_trip() {
+        let d = scratch("ziptest").unwrap();
+        let kit = d.join("kit");
+        std::fs::create_dir_all(kit.join("sub")).unwrap();
+        std::fs::write(kit.join("spec.yaml"), "a: 1\n").unwrap();
+        std::fs::write(kit.join("sub/run.sh"), "echo hi\n").unwrap();
+        let file = d.join("kit.zip");
+        assert_eq!(crate::commands::zip_dir_pub(&kit, &file).unwrap(), 2);
+        let out = extract_zip(&file).unwrap();
+        assert_eq!(std::fs::read_to_string(out.join("spec.yaml")).unwrap(), "a: 1\n");
+        assert_eq!(std::fs::read_to_string(out.join("sub/run.sh")).unwrap(), "echo hi\n");
+        std::fs::remove_dir_all(&d).ok();
+        std::fs::remove_dir_all(&out).ok();
+    }
+
+    #[test]
     fn tar_reader() {
         let mut t = vec![0u8; 512];
         t[..4].copy_from_slice(b"file");

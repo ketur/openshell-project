@@ -2,7 +2,7 @@
 name = "osbx"
 version = "0.3.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 description = "Drop-in replacement for Docker sbx on NVIDIA OpenShell, with GPU passthrough"
 license = "Apache-2.0"
 
@@ -18,15 +18,21 @@ serde_json = "1"
 serde_yaml = "0.9"
 clap_complete = "4"
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 sha2 = { version = "0.10", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+ed25519-dalek = { version = "3", default-features = false }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 sha1 = { version = "0.10", default-features = false }
 hmac = { version = "0.12", default-features = false }
 libc = "0.2"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
+
+[lints.clippy]
+# Clippy suggests newer syntax because of the rust-version above. Upstream still supports older
+# Rust, and rewriting its code would conflict with every sync.
+collapsible_if = "allow"
+manual_is_multiple_of = "allow"
 
 [profile.release]
 lto = true

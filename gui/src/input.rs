@@ -420,14 +420,6 @@ struct PrepaintState {
     selection: Option<PaintQuad>,
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -572,7 +564,7 @@ impl Element for TextElement {
             window.paint_quad(selection)
         }
         let line = prepaint.line.take().unwrap();
-        line.paint(bounds.origin, window.line_height(), window, cx)
+        line.paint(bounds.origin, window.line_height(), gpui::TextAlign::Left, None, window, cx)
             .unwrap();
 
         if focus_handle.is_focused(window)
@@ -669,7 +661,14 @@ impl TextInput {
     }
 }
 
-/// Key bindings of text inputs (`secondary` is Ctrl on Linux).
+/// A key binding with `secondary`, which is Cmd on macOS and Ctrl elsewhere. `KeyBinding::new`
+/// doesn't know the system and panics on it.
+pub fn secondary_key(keys: &str, action: impl gpui::Action, context: Option<&str>, cx: &App) -> KeyBinding {
+    let context = context.map(|c| gpui::KeyBindingContextPredicate::parse(c).expect("valid key context").into());
+    KeyBinding::load(keys, Box::new(action), context, false, None, cx).expect("valid key binding")
+}
+
+/// Key bindings of text inputs.
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("TextInput");
     cx.bind_keys([
@@ -679,13 +678,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", Right, ctx),
         KeyBinding::new("shift-left", SelectLeft, ctx),
         KeyBinding::new("shift-right", SelectRight, ctx),
-        KeyBinding::new("secondary-a", SelectAll, ctx),
-        KeyBinding::new("secondary-v", Paste, ctx),
-        KeyBinding::new("secondary-c", Copy, ctx),
-        KeyBinding::new("secondary-x", Cut, ctx),
+        secondary_key("secondary-a", SelectAll, ctx, cx),
+        secondary_key("secondary-v", Paste, ctx, cx),
+        secondary_key("secondary-c", Copy, ctx, cx),
+        secondary_key("secondary-x", Cut, ctx, cx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
-        KeyBinding::new("ctrl-secondary-space", ShowCharacterPalette, ctx),
+        secondary_key("ctrl-secondary-space", ShowCharacterPalette, ctx, cx),
         KeyBinding::new("enter", Submit, ctx),
     ]);
 }

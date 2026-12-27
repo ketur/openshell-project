@@ -16,7 +16,7 @@ mod theme;
 use cli::{Cli, CreateRequest, Details, Sandbox};
 use files::{Kind as EntryKind, Listing};
 use gpui::{
-    App, Application, Bounds, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    App, Bounds, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable,
     KeyBinding, SharedString, Stateful, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
     prelude::*, px, rgb, size,
 };
@@ -571,7 +571,7 @@ impl SandboxManager {
     fn new_sandbox(&mut self, _: &NewSandbox, window: &mut Window, cx: &mut Context<Self>) {
         self.view = View::Sandboxes;
         self.mode = Mode::Create;
-        self.create.workspace.read(cx).focus_handle(cx).focus(window);
+        self.create.workspace.read(cx).focus_handle(cx).focus(window, cx);
         cx.notify();
     }
 
@@ -1426,16 +1426,16 @@ fn main() {
         println!("osbx-gui {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         input::bind_keys(cx);
         cx.bind_keys([
-            KeyBinding::new("secondary-r", Refresh, None),
+            input::secondary_key("secondary-r", Refresh, None, cx),
             KeyBinding::new("f5", Refresh, None),
-            KeyBinding::new("secondary-n", NewSandbox, None),
-            KeyBinding::new("secondary-q", Quit, None),
+            input::secondary_key("secondary-n", NewSandbox, None, cx),
+            input::secondary_key("secondary-q", Quit, None, cx),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
@@ -1443,23 +1443,25 @@ fn main() {
         .detach();
 
         let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions { title: Some("osbx sandboxes".into()), ..Default::default() }),
-                    app_id: Some("osbx-gui".into()),
-                    window_min_size: Some(size(px(760.), px(480.))),
-                    ..Default::default()
-                },
-                |_, cx| cx.new(|cx| SandboxManager::new(cli, cx)),
-            )
-            .expect("cannot open a window (is a Wayland or X11 display available?)");
-        window
-            .update(cx, |view, window, cx| {
-                window.focus(&view.focus_handle(cx));
-                cx.activate(true);
-            })
-            .ok();
+        let window = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions { title: Some("osbx sandboxes".into()), ..Default::default() }),
+                app_id: Some("osbx-gui".into()),
+                window_min_size: Some(size(px(760.), px(480.))),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|cx| SandboxManager::new(cli, cx)),
+        );
+        cx.spawn(async move |cx| {
+            let window = window.await.expect("cannot open a window (is a Wayland or X11 display available?)");
+            window
+                .update(cx, |view, window, cx| {
+                    window.focus(&view.focus_handle(cx), cx);
+                    cx.activate(true);
+                })
+                .ok();
+        })
+        .detach();
     });
 }

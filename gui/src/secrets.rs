@@ -36,7 +36,7 @@ impl SandboxManager {
         self.secret.close(cx);
         self.secret.editing = Some(service);
         self.secret.global = false;
-        self.secret.value.read(cx).focus_handle(cx).focus(window);
+        self.secret.value.read(cx).focus_handle(cx).focus(window, cx);
         cx.notify();
     }
 
