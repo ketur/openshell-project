@@ -1,0 +1,11 @@
+# Proposes a new Rust version for CI (.github/actions/rust) once a quarter. Each one makes CI
+# compile everything again once, so not every release, and none younger than two weeks.
+# On a fork this only runs after it is enabled under Insights → Dependency graph → Dependabot.
+version: 2
+updates:
+  - package-ecosystem: rust-toolchain
+    directory: /.github/actions/rust
+    schedule:
+      interval: quarterly
+    cooldown:
+      default-days: 14

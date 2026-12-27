@@ -2,15 +2,16 @@
 
 | Branch | What it is |
 |---|---|
-| `main` | An exact copy of [upstream](https://github.com/jonaswre/openshell-project). Never commit here. |
+| `main` | An exact copy of [upstream](https://github.com/jonaswre/openshell-project). Never commit here. Local only: it is not on the fork's GitHub page. |
 | `dev` | `main` plus our changes. Installations are built from it. |
 | anything else | One change, branched off `dev` and merged back into it. |
 
-In a new clone, add upstream so that it can be fetched but not pushed to:
+In a new clone, add upstream so that it can be fetched but not pushed to, and create `main` from it:
 
 ```bash
 git remote add upstream https://github.com/jonaswre/openshell-project.git
 git remote set-url --push upstream DISABLED
+git fetch --no-tags upstream main && git branch --no-track main FETCH_HEAD
 gh repo set-default ketur/openshell-project   # gh would offer pull requests to upstream otherwise
 ```
 
@@ -44,7 +45,7 @@ OSBX_REPO="$PWD" OSBX_REF=my-change scripts/install.sh   # a local commit, not p
 ## Take over upstream's changes
 
 ```bash
-scripts/sync-upstream.sh          # --push also pushes main and the new branch
+scripts/sync-upstream.sh          # --push also pushes the new branch
 ```
 
 It moves `main` forward and merges it into a new `sync/...` branch made from `dev`. Look at the
@@ -68,7 +69,15 @@ again with every upstream version.
 git switch dev && git tag v0.2.0.1 && git push origin v0.2.0.1
 ```
 
-GitHub then builds the binaries and publishes them.
+GitHub then builds the binaries and publishes them. Other pushes are only linted and tested. For
+binaries without a release: `gh workflow run CI --ref dev`, then download them from that run.
 
 - **Never push all tags** (`git push --tags`). Upstream's tags would publish upstream's code as a
   release of this fork, without our changes.
+
+## Rust version in CI
+
+CI uses the version in `.github/actions/rust/rust-toolchain.toml`, because every change of it
+compiles everything again. Dependabot proposes a new one each quarter; merge it when CI passes. Do
+not wait for that when a dependency needs a newer Rust, or a release fixes a security problem or a
+compiler bug that affects us: change the line. Local builds and `scripts/install.sh` do not use it.

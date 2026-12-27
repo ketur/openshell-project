@@ -1,0 +1,5 @@
+# The Rust version CI uses. Dependabot proposes a new one every quarter (.github/dependabot.yml);
+# for one that matters sooner, change the line. Not in the root of the repository, where rustup
+# would apply it to every local build and to scripts/install.sh as well.
+[toolchain]
+channel = "1.101.0"

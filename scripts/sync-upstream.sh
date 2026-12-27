@@ -4,7 +4,7 @@
 # dev. dev itself is never touched, so a conflict costs nothing. See FORK.md.
 #
 #   scripts/sync-upstream.sh           # local only
-#   scripts/sync-upstream.sh --push    # also pushes main and the new branch to origin
+#   scripts/sync-upstream.sh --push    # also pushes the new branch to origin; main stays local
 set -euo pipefail
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -20,7 +20,7 @@ main() {
   cd "$(git rev-parse --show-toplevel)"
   git remote get-url upstream >/dev/null 2>&1 \
     || die "no remote 'upstream'. Add it: git remote add upstream https://github.com/jonaswre/openshell-project.git"
-  git show-ref --verify --quiet refs/heads/main || die "no local branch 'main'"
+  git show-ref --verify --quiet refs/heads/main || die "no local branch 'main' - FORK.md, first section, says how to create it"
   git show-ref --verify --quiet refs/heads/dev || die "no local branch 'dev'"
   [ -z "$(git status --porcelain)" ] || die "uncommitted changes here - commit them first"
 
@@ -38,7 +38,6 @@ main() {
     git branch --quiet -f main "$new"
   fi
   echo ">> main is at $(git log -1 --format='%h %s' main)"
-  if [ "$push" -eq 1 ]; then git push origin main; fi
 
   if git merge-base --is-ancestor main dev; then
     echo ">> dev already contains it. Nothing to merge."

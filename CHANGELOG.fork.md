@@ -20,3 +20,7 @@ What `ketur/openshell-project` changes on top of
 - `osbx setup --package-gateway` stops with an error on OpenShell older than 0.1.12, whose gateway
   ignores the settings osbx writes.
 - Installer, README, CI and the Claude Code plugin point to this fork. The installer builds `dev`.
+- CI builds binaries only for releases and runs started by hand, and uses a pinned Rust version
+  that is updated each quarter. See `FORK.md`.
+- `main` is no longer on GitHub, where CI ran upstream's commits a second time.
+  `scripts/sync-upstream.sh` still updates it locally.

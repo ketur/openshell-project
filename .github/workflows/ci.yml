@@ -1,11 +1,11 @@
-# Lint, test and build osbx and osbx-gui for Linux.
-# Every run uploads the binaries as artifacts; a `v*.*.*.*` tag also publishes them
-# as a GitHub release.
+# Lint and test osbx and osbx-gui for Linux.
+# A `v*.*.*.*` tag also builds the binaries and publishes them as a GitHub release. A run
+# started by hand builds them too and keeps them as artifacts.
 name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
     tags: ["v*.*.*.*"]  # v0.2.0.1: releases of this fork, never upstream's v0.2.0 (FORK.md)
   pull_request:
   workflow_dispatch:
@@ -19,6 +19,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Release builds take longer than everything else, and only releases need them:
+  # scripts/install.sh compiles osbx itself.
+  BINARIES: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   osbx:
@@ -32,9 +35,7 @@ jobs:
           - { runner: ubuntu-24.04-arm, arch: aarch64 }
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@v2
         with:
           key: osbx
@@ -43,8 +44,10 @@ jobs:
       - name: Test
         run: cargo test --locked
       - name: Static build (musl, in rust:alpine)
+        if: env.BINARIES == 'true'
         run: scripts/build-static.sh
       - uses: actions/upload-artifact@v7
+        if: env.BINARIES == 'true'
         with:
           name: osbx-${{ matrix.arch }}-linux-musl
           path: dist/osbx-${{ matrix.arch }}-linux-musl
@@ -72,9 +75,7 @@ jobs:
             pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libx11-dev libx11-xcb-dev libxcb1-dev libxi-dev libxcursor-dev libxrandr-dev \
             libvulkan-dev libfontconfig-dev libfreetype-dev libasound2-dev libssl-dev
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: gui
@@ -84,14 +85,17 @@ jobs:
       - name: Test
         run: cargo test --locked
       - name: Release build
+        if: env.BINARIES == 'true'
         run: cargo build --release --locked
       - name: Package
+        if: env.BINARIES == 'true'
         run: |
           name=osbx-gui-${{ matrix.arch }}-linux
           mkdir -p ../dist/$name
           cp README.md target/release/osbx-gui ../dist/$name/
           tar -C ../dist -czf ../dist/$name.tar.gz $name
       - uses: actions/upload-artifact@v7
+        if: env.BINARIES == 'true'
         with:
           name: osbx-gui-${{ matrix.arch }}-linux
           path: dist/osbx-gui-${{ matrix.arch }}-linux.tar.gz
