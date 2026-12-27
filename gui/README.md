@@ -103,4 +103,3 @@ Keys: `Ctrl+R` or `F5` refreshes, `Ctrl+N` opens the create form,
 | `src/files.rs` | the disk usage, delete and empty scripts run in the sandbox (`osbx exec`), and their parser (tested against a real directory) |
 | `src/input.rs` | single-line text input, adapted from gpui's `examples/input.rs` |
 | `src/theme.rs` | colours |
-| `patches/xattr` | xattr 0.2.3 patched to build with current libc (see `patches/README.md`) |
