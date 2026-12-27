@@ -1,4 +1,4 @@
-# Lint and test osbx and osbx-gui for Linux.
+# Lint and test osbx and osbx-gui for Linux, and scan their dependencies.
 # A `v*.*.*.*` tag also builds the binaries and publishes them as a GitHub release. A run
 # started by hand builds them too and keeps them as artifacts.
 name: CI
@@ -24,6 +24,10 @@ env:
   BINARIES: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  dependencies:
+    name: Dependencies
+    uses: ./.github/workflows/dependencies.yml
+
   osbx:
     name: osbx (Linux ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -104,7 +108,7 @@ jobs:
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [osbx, gui]
+    needs: [dependencies, osbx, gui]
     runs-on: ubuntu-latest
     permissions:
       contents: write

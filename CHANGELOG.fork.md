@@ -11,6 +11,13 @@ What `ketur/openshell-project` changes on top of
 - osbx runs on Podman without setup by hand, with OpenShell 0.1.12 or newer. It picks Podman when
   Docker is not installed, and `osbx setup` configures the gateway from OpenShell's package. See
   "Podman" in the README for what this changes on the gateway and what still needs Docker.
+- CI scans the dependencies for malware and known vulnerabilities, on every push and once a day.
+  `osv-scanner.toml` lists the accepted findings.
+
+### Security
+- Dependencies with known vulnerabilities are updated: `zip`, which unpacks kits, `serde_json`,
+  `ed25519-dalek` and `p256`. Building osbx now needs Rust 1.89 instead of 1.85.
+- The desktop app uses gpui 0.3.0. One finding remains there, in `zbus`; see `osv-scanner.toml`.
 
 ### Fixed
 - `osbx template save` could delete the sandbox it saved: the gateway took the helper container for
