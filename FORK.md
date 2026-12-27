@@ -2,15 +2,16 @@
 
 | Branch | What it is |
 |---|---|
-| `main` | An exact copy of [upstream](https://github.com/jonaswre/openshell-project). Never commit here. |
+| `main` | An exact copy of [upstream](https://github.com/jonaswre/openshell-project). Never commit here. Local only: it is not on the fork's GitHub page. |
 | `dev` | `main` plus our changes. Installations are built from it. |
 | anything else | One change, branched off `dev` and merged back into it. |
 
-In a new clone, add upstream so that it can be fetched but not pushed to:
+In a new clone, add upstream so that it can be fetched but not pushed to, and create `main` from it:
 
 ```bash
 git remote add upstream https://github.com/jonaswre/openshell-project.git
 git remote set-url --push upstream DISABLED
+git fetch --no-tags upstream main && git branch --no-track main FETCH_HEAD
 gh repo set-default ketur/openshell-project   # gh would offer pull requests to upstream otherwise
 ```
 
@@ -44,7 +45,7 @@ OSBX_REPO="$PWD" OSBX_REF=my-change scripts/install.sh   # a local commit, not p
 ## Take over upstream's changes
 
 ```bash
-scripts/sync-upstream.sh          # --push also pushes main and the new branch
+scripts/sync-upstream.sh          # --push also pushes the new branch
 ```
 
 It moves `main` forward and merges it into a new `sync/...` branch made from `dev`. Look at the

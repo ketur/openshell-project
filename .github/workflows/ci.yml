@@ -5,7 +5,7 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
     tags: ["v*.*.*.*"]  # v0.2.0.1: releases of this fork, never upstream's v0.2.0 (FORK.md)
   pull_request:
   workflow_dispatch:
