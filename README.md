@@ -97,7 +97,7 @@ and applied live.
 | [OpenShell CLI](https://github.com/NVIDIA/OpenShell) ≥ 0.1.11, or ≥ 0.1.12 with Podman | `openshell` on `PATH`, or set `OSBX_OPENSHELL` |
 | NVIDIA driver + CDI spec | only for GPUs; see [GPUs](#gpus) |
 | `cosign` | only for kit signing and `kit.requireSignature` |
-| Rust ≥ 1.85 | only to build from source |
+| Rust ≥ 1.89 | only to build from source |
 
 ## Installation
 
