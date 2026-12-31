@@ -17,7 +17,8 @@ What `ketur/openshell-project` changes on top of
 ### Security
 - Dependencies with known vulnerabilities are updated: `zip`, which unpacks kits, `serde_json`,
   `ed25519-dalek` and `p256`. Building osbx now needs Rust 1.89 instead of 1.85.
-- The desktop app uses gpui 0.3.0. One finding remains there, in `zbus`; see `osv-scanner.toml`.
+- The desktop app uses gpui 0.3.0. Three findings remain there, in `zbus` and `zvariant`; see
+  `osv-scanner.toml`.
 
 ### Fixed
 - `osbx template save` could delete the sandbox it saved: the gateway took the helper container for
